@@ -7,7 +7,7 @@
 
 import {
   FIELD, STEP, TURKEY_X, TURKEY, FARMER, FEED_BOOST, ESCAPE_DISTANCE_M, PX_PER_M,
-  POINTS, STAGES, OBSTACLES, BEST_KEY,
+  POINTS, STAGES, OBSTACLES, BEST_KEY, DAILY_KEY,
 } from './config.js';
 import { createRandom, pickWeighted } from './random.js';
 
@@ -31,7 +31,79 @@ const TAUNTS = [
   'No stuffing escapes me!',
 ];
 
-export function createWorld(seed) {
+/** Format a local calendar date as YYYY-MM-DD for the daily seed. */
+export function dateKeyFor(date = new Date()) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+/** Deterministic positive 31-bit seed derived from a YYYY-MM-DD string. */
+export function dailySeedFor(dateKey = dateKeyFor()) {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < dateKey.length; i += 1) {
+    h ^= dateKey.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return (h & 0x7fffffff) || 1;
+}
+
+function previousDateKey(dateKey) {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const prev = new Date(y, m - 1, d - 1);
+  return dateKeyFor(prev);
+}
+
+// Daily progress (seed by YYYY-MM-DD, streak, today's best) is kept locally
+// in localStorage. A server-side daily leaderboard (Redis sorted set per date)
+// and direct Reddit comment posting are follow-ups for the Devvit port.
+export function loadDailyState(today = dateKeyFor()) {
+  const fallback = { lastDate: null, streak: 0, todayDate: today, todayBest: 0, todayEscaped: false };
+  try {
+    const raw = window.localStorage.getItem(DAILY_KEY);
+    if (!raw) return fallback;
+    const saved = JSON.parse(raw);
+    const sameDay = saved.todayDate === today;
+    const activeStreak = saved.lastDate === today || saved.lastDate === previousDateKey(today)
+      ? Number(saved.streak) || 0
+      : 0;
+    return {
+      lastDate: saved.lastDate || null,
+      streak: activeStreak,
+      todayDate: today,
+      todayBest: sameDay ? Number(saved.todayBest) || 0 : 0,
+      todayEscaped: sameDay ? Boolean(saved.todayEscaped) : false,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export function recordDailyResult(dateKey, runScore, escaped) {
+  const state = loadDailyState(dateKey);
+  let streak = state.streak;
+  if (state.lastDate !== dateKey) {
+    streak = state.lastDate === previousDateKey(dateKey) ? state.streak + 1 : 1;
+  }
+  const next = {
+    lastDate: dateKey,
+    streak,
+    todayDate: dateKey,
+    todayBest: Math.max(state.todayBest, runScore),
+    todayEscaped: state.todayEscaped || escaped,
+  };
+  try {
+    window.localStorage.setItem(DAILY_KEY, JSON.stringify(next));
+  } catch {
+    // Blocked storage must never break the game.
+  }
+  return next;
+}
+
+export function createWorld(seed, options = {}) {
+  const today = options.dailyDate || dateKeyFor();
+  const daily = loadDailyState(today);
   const world = {
     seed,
     random: createRandom(seed),
@@ -46,20 +118,29 @@ export function createWorld(seed) {
     obstacles: [],
     pickups: [],
     /** distancePx at which the next pattern chunk spawns. */
-    nextChunkDist: 300,
+    nextChunkDist: 360,
+    /** Number of chunks spawned so far (chunk 0 is always a safe corn opener). */
+    chunkCount: 0,
     /** Running id for pickups, so tests can track each one once. */
     pickupSeq: 0,
     /** Seconds left on a jump pressed just before landing (jump buffering). */
     jumpBuffer: 0,
     /** World time until which the chicken-feed speed boost lasts. */
     feedBoostUntil: 0,
-    banner: { text: '', until: 0 },
+    banner: { text: STAGES[0].banner, until: 2.6 },
     shake: 0,
     flash: 0,
     best: 0,
+    newBest: false,
     finalScore: 0,
     finalDistanceM: 0,
+    lastHitKind: null,
     muted: false,
+    isDaily: Boolean(options.isDaily),
+    dailyDate: today,
+    dailyBest: daily.todayBest,
+    dailyEscaped: daily.todayEscaped,
+    streak: daily.streak,
   };
   try {
     world.best = Number(window.localStorage.getItem(BEST_KEY) ?? 0) || 0;
@@ -70,10 +151,12 @@ export function createWorld(seed) {
 }
 
 /** A fresh run from the same seed: same obstacles, same pickups. */
-export function resetWorld(world, seed) {
+export function resetWorld(world, seed, options = {}) {
   const best = world.best;
-  const fresh = createWorld(seed);
-  fresh.best = best;
+  const muted = world.muted;
+  const fresh = createWorld(seed, options);
+  fresh.best = Math.max(best, fresh.best);
+  fresh.muted = muted;
   Object.assign(world, fresh);
 }
 
@@ -182,14 +265,22 @@ function spawnChunk(world) {
   const stage = stageFor(metres);
   const random = world.random;
   const x0 = FIELD.width + 40;
-  const table = [
-    ['groundLine', 3],
-    ['singleJump', 4],
-    ['highLine', 2],
-  ];
-  if (stage >= 1) table.push(['doubleJump', 3], ['feedJump', 2]);
-  if (stage >= 2) table.push(['knifeDuck', 2]);
-  const pattern = pickWeighted(random, table);
+  let pattern;
+  if (world.chunkCount === 0) {
+    // First chunk is always a safe groundLine so the player gets ~6s before
+    // the first obstacle and immediately feels corn pickup feedback.
+    pattern = 'groundLine';
+  } else {
+    const table = [
+      ['groundLine', 3],
+      ['singleJump', 4],
+      ['highLine', 2],
+    ];
+    if (stage >= 1) table.push(['doubleJump', 3], ['feedJump', 1]);
+    if (stage >= 2) table.push(['knifeDuck', 2]);
+    pattern = pickWeighted(random, table);
+  }
+  world.chunkCount += 1;
   let width = 0;
 
   if (pattern === 'groundLine') {
@@ -202,22 +293,27 @@ function spawnChunk(world) {
     // One obstacle with a coin parabola over it: jump it, eat the arc.
     const kind = pickJumpObstacle(world, stage, false);
     const ob = addObstacle(world, kind, x0 + 180);
-    addJumpArc(world, ob.x + ob.width / 2);
+    const isGolden = random() < 0.15;
+    addJumpArc(world, ob.x + ob.width / 2, isGolden ? 'goldenCorn' : 'corn', isGolden ? 200 : 228);
     width = 355 + ob.width / 2;
   } else if (pattern === 'doubleJump') {
-    // Two obstacles close together: land from the first jump and jump again
-    // at once. The second is never tall if the first one is.
+    // Two obstacles spaced to match current scroll speed so the player can
+    // cleanly land from the first jump and re-jump for the second.
     const kind1 = pickJumpObstacle(world, stage, false);
     const tall1 = kind1 === 'crate' || kind1 === 'oven';
     const kind2 = pickJumpObstacle(world, stage, tall1);
     const ob1 = addObstacle(world, kind1, x0 + 150);
     addJumpArc(world, ob1.x + ob1.width / 2);
-    const ob2 = addObstacle(world, kind2, x0 + 450);
+    const pairSpan = Math.max(430, Math.round(world.scrollSpeed * 1.12));
+    const ob2 = addObstacle(world, kind2, x0 + 150 + pairSpan);
     addJumpArc(world, ob2.x + ob2.width / 2);
-    width = 625 + ob2.width / 2;
+    width = 325 + pairSpan + ob2.width / 2;
   } else if (pattern === 'highLine') {
     // A line of coins at jump height: one jump grabs them all.
-    for (let i = 0; i < 3; i += 1) addPickup(world, x0 + i * 80, 'corn', 180);
+    const goldenMid = random() < 0.2;
+    for (let i = 0; i < 3; i += 1) {
+      addPickup(world, x0 + i * 80, goldenMid && i === 1 ? 'goldenCorn' : 'corn', 180);
+    }
     if (random() < 0.4) addPickup(world, x0 + 120, 'feather', 220);
     width = 270;
   } else if (pattern === 'feedJump') {
@@ -231,8 +327,13 @@ function spawnChunk(world) {
   } else {
     // knifeDuck (kitchen only): a thrown knife at head height, corn on the
     // ground underneath — duck to collect, standing up costs a hit.
-    // Corn raised 55 px so it clears the farmyard fence rails.
-    addObstacle(world, 'knifeThrown', x0 + 200);
+    // Because the knife flies faster than scrollSpeed, place it further right
+    // so it arrives at the turkey at the same moment as the corn (and never
+    // overtakes the previous chunk while the turkey is still mid-jump).
+    const cornMidX = x0 + 192;
+    const travelTime = (cornMidX - (TURKEY_X + TURKEY.width / 2)) / world.scrollSpeed;
+    const knifeX = cornMidX + Math.round(OBSTACLES.knifeThrown.flySpeed * travelTime);
+    addObstacle(world, 'knifeThrown', knifeX);
     for (let i = 0; i < 2; i += 1) addPickup(world, x0 + 160 + i * 64, 'corn', 55);
     width = 374;
   }
@@ -268,6 +369,7 @@ export function stepWorld(world, input, dt = STEP) {
   if (world.jumpBuffer > 0 && t.onGround) {
     t.vy = -TURKEY.jumpVelocity;
     t.onGround = false;
+    t.ducking = false;
     world.jumpBuffer = 0;
     events |= EVENT_JUMP;
   }
@@ -391,11 +493,18 @@ function finish(world, screen, events) {
   world.finalDistanceM = Math.floor(distanceM(world));
   if (world.finalScore > world.best) {
     world.best = world.finalScore;
+    world.newBest = true;
     try {
       window.localStorage.setItem(BEST_KEY, String(world.best));
     } catch {
       // Best score is a nicety; a blocked store must not break the game.
     }
+  }
+  if (world.isDaily) {
+    const daily = recordDailyResult(world.dailyDate, world.finalScore, screen === 'escaped');
+    world.dailyBest = daily.todayBest;
+    world.dailyEscaped = daily.todayEscaped;
+    world.streak = daily.streak;
   }
   return events;
 }

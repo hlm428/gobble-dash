@@ -27,9 +27,9 @@ export const FARMER = {
   /** Pixels of ground lost on each stumble. */
   hitCost: 60,
   /** Pixels regained per corn cob. */
-  cornPush: 10,
+  cornPush: 2,
   /** Pixels regained per chicken-feed bag: the big escape tool. */
-  feedPush: 60,
+  feedPush: 35,
   /** Pixels regained per second of clean running (after 3 s without a hit). */
   recoverPerSecond: 3,
 };
@@ -41,7 +41,7 @@ export const FEED_BOOST = {
   /** Seconds the boost lasts. */
   seconds: 3,
   /** Extra gap regained per second while boosted. */
-  gapPerSecond: 10,
+  gapPerSecond: 6,
 };
 
 /** Distance, in metres, the turkey must cover to reach the forest gate. */
@@ -112,7 +112,7 @@ export const PALETTE = {
   turkeyBody: '#9c5a1a',
   turkeyDark: '#6e3d0f',
   turkeyLight: '#d9a05b',
-  tail: ['#d9382b', '#f26522', '#ffc800', '#e4572e'],
+  tail: ['#d9382b', '#f26522', '#ffc800', '#e4572e', '#d9382b'],
   head: '#fff6e8',
   beak: '#ff9f1c',
   wattle: '#e63329',
@@ -138,3 +138,5 @@ export const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
 
 /** Where the best score is kept between visits (this browser only). */
 export const BEST_KEY = 'gobble-dash.best';
+/** Where daily seed progress (streak + today's best) is kept locally. */
+export const DAILY_KEY = 'gobble-dash.daily';

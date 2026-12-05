@@ -13,7 +13,7 @@ export function createAudio() {
       if (!AC) return null;
       context = new AC();
     }
-    if (context.state === 'suspended') context.resume();
+    if (context.state === 'suspended') context.resume().catch(() => {});
     return context;
   }
 

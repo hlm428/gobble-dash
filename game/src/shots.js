@@ -7,13 +7,12 @@
 import { FIELD, STEP, TURKEY_X, TURKEY } from './config.js';
 import { stepWorld, resetWorld, distanceM } from './world.js';
 
-const SAMPLE = STEP;
 /** Seconds from jump start to the top of the jump (jumpVelocity / gravity). */
 const TIME_TO_PEAK = TURKEY.jumpVelocity / TURKEY.gravity;
 /** Seconds before impact at which the autopilot ducks a thrown knife. */
 const DUCK_LEAD = 0.5;
-/** How long the autopilot holds a duck. */
-const DUCK_HOLD = 0.55;
+/** How long the autopilot holds a duck (long enough for a thrown knife to clear). */
+const DUCK_HOLD = 0.7;
 
 /** Seconds until `ob` reaches the turkey, from its left edge. */
 function timeToImpact(world, ob) {
@@ -40,10 +39,10 @@ export function autopilot(world, duckUntil) {
   for (const ob of world.obstacles) {
     if (ob.x + ob.width < TURKEY_X) continue;
     const time = timeToImpact(world, ob);
-    if (time < 0 || time > 0.9) continue;
     if (ob.kind === 'knifeThrown') {
-      if (time < knifeTime) knifeTime = time;
+      if (time <= 0.9 && time < knifeTime) knifeTime = time;
     } else {
+      if (time < 0 || time > 0.9) continue;
       if (time < jumpTime) {
         jumpTime = time;
         // Seconds the obstacle overlaps the turkey; jump so the overlap's
@@ -54,10 +53,10 @@ export function autopilot(world, duckUntil) {
       }
     }
   }
-  if (jumpTime <= jumpLead && t.onGround) {
+  if (jumpTime <= jumpLead && t.onGround && knifeTime > 0.15) {
     jump = true;
     duck = false;
-  } else if (knifeTime <= DUCK_LEAD && t.onGround && jumpTime > 0.7) {
+  } else if (knifeTime <= DUCK_LEAD && t.onGround && (knifeTime < 0 || jumpTime > knifeTime + 0.12)) {
     duck = true;
   }
   return { jump, ducking: duck };
@@ -196,7 +195,7 @@ export function stageShot(name, world, seed = 1) {
       for (const ob of world.obstacles) {
         if (ob.x + ob.width < TURKEY_X) continue;
         const time = timeToImpact(world, ob);
-        if (ob.kind !== 'knifeThrown' && time <= 0.12 && world.turkey.onGround) jump = true;
+        if (ob.kind !== 'knifeThrown' && time <= 0.03 && world.turkey.onGround) jump = true;
       }
       stepWorld(world, { jump, ducking: false });
       steps += 1;

@@ -10,7 +10,7 @@
 // Hay Day spirit — red barn, white picket fence, rolling green hills.
 // Only the drawing changed; the game itself is untouched.
 
-import { FIELD, TURKEY_X, TURKEY, FARMER, STAGES, ESCAPE_DISTANCE_M, PX_PER_M, PALETTE, FONT } from './config.js';
+import { FIELD, TURKEY_X, TURKEY, FARMER, FEED_BOOST, STAGES, ESCAPE_DISTANCE_M, PX_PER_M, PALETTE, FONT } from './config.js';
 import { distanceM, score } from './world.js';
 
 const W = FIELD.width;
@@ -94,18 +94,18 @@ function limb(ctx, x1, y1, x2, y2, width, color) {
   ctx.stroke();
 }
 
-function button(ctx, id, x, y, w, h, label, size = 26) {
-  ctx.fillStyle = '#ffc800';
+function button(ctx, id, x, y, w, h, label, size = 26, secondary = false) {
+  ctx.fillStyle = secondary ? '#efe0be' : '#ffc800';
   rr(ctx, x, y, w, h, 12);
   ctx.fill();
   ctx.strokeStyle = OUT;
-  ctx.lineWidth = 3;
+  ctx.lineWidth = secondary ? 2.5 : 3;
   ctx.stroke();
   // Glossy top edge.
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+  ctx.fillStyle = secondary ? 'rgba(255, 255, 255, 0.35)' : 'rgba(255, 255, 255, 0.45)';
   rr(ctx, x + 5, y + 4, w - 10, 10, 5);
   ctx.fill();
-  text(ctx, label, x + w / 2, y + h / 2 + 1, size, '#4a2c05');
+  text(ctx, label, x + w / 2, y + h / 2 + 1, size, secondary ? '#5e3d1a' : '#4a2c05');
   buttons.push({ id, x, y, width: w, height: h, label });
 }
 
@@ -545,17 +545,17 @@ function drawObstacle(ctx, ob) {
     ctx.fillRect(x + 12, y + height - 26, width - 24, 8);
     for (let i = 0; i < 3; i += 1) ball(ctx, x + 20 + i * 25, y + height - 14, 8, 5, '#e8e2d5', 2);
     textOutlined(ctx, 'HOT', x + width / 2, y - 14, 18, '#ff6b5e', 'center', '800', 5);
-  } else if (ob.kind === 'knifeThrown' || ob.kind === 'knifeFalling') {
+  } else if (ob.kind === 'knifeThrown') {
+    // Horizontal flying knife, sharp tip pointing left toward the turkey.
     ctx.save();
     ctx.translate(x + width / 2, y + height / 2);
-    if (ob.kind === 'knifeFalling' && !ob.stuck) ctx.rotate(0.5);
-    else if (ob.kind === 'knifeThrown') ctx.rotate(0.15);
+    ctx.rotate(-0.08);
     ctx.beginPath();
-    ctx.moveTo(-width / 2, -6);
-    ctx.lineTo(width / 2 - 14, -6);
-    ctx.lineTo(width / 2, 0);
-    ctx.lineTo(width / 2 - 14, 6);
-    ctx.lineTo(-width / 2, 6);
+    ctx.moveTo(width / 2, -6);
+    ctx.lineTo(-width / 2 + 14, -6);
+    ctx.lineTo(-width / 2, 0);
+    ctx.lineTo(-width / 2 + 14, 6);
+    ctx.lineTo(width / 2, 6);
     ctx.closePath();
     ctx.fillStyle = PALETTE.knifeBlade;
     ctx.fill();
@@ -565,14 +565,50 @@ function drawObstacle(ctx, ob) {
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(-width / 2 + 6, -2);
-    ctx.lineTo(width / 2 - 18, -2);
+    ctx.moveTo(width / 2 - 6, -2);
+    ctx.lineTo(-width / 2 + 18, -2);
     ctx.stroke();
     ctx.fillStyle = PALETTE.knifeHandle;
-    ctx.fillRect(-width / 2 - 12, -7, 14, 14);
+    ctx.fillRect(width / 2 - 2, -7, 14, 14);
     ctx.strokeStyle = OUT;
     ctx.lineWidth = 2;
-    ctx.strokeRect(-width / 2 - 12, -7, 14, 14);
+    ctx.strokeRect(width / 2 - 2, -7, 14, 14);
+    ctx.restore();
+  } else if (ob.kind === 'knifeFalling') {
+    // Vertical falling knife (width 18, height 64): handle on top, blade pointing straight down.
+    ctx.save();
+    ctx.translate(x + width / 2, y + height / 2);
+    if (!ob.stuck) ctx.rotate(0.16);
+    const halfH = height / 2;
+    // Wooden handle at the top.
+    ctx.fillStyle = PALETTE.knifeHandle;
+    ctx.fillRect(-7, -halfH, 14, 16);
+    ctx.strokeStyle = OUT;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(-7, -halfH, 14, 16);
+    // Cross-guard.
+    ctx.fillStyle = '#c9a26b';
+    ctx.fillRect(-10, -halfH + 14, 20, 5);
+    ctx.strokeRect(-10, -halfH + 14, 20, 5);
+    // Pointed steel blade downward into the floor.
+    ctx.beginPath();
+    ctx.moveTo(-6, -halfH + 19);
+    ctx.lineTo(6, -halfH + 19);
+    ctx.lineTo(6, halfH - 14);
+    ctx.lineTo(0, halfH);
+    ctx.lineTo(-6, halfH - 14);
+    ctx.closePath();
+    ctx.fillStyle = PALETTE.knifeBlade;
+    ctx.fill();
+    ctx.strokeStyle = OUT;
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-2, -halfH + 23);
+    ctx.lineTo(-2, halfH - 16);
+    ctx.stroke();
     ctx.restore();
   }
 }
@@ -770,21 +806,23 @@ function drawFarmer(ctx, world) {
   ctx.restore();
   // Taunt bubble when he is close.
   if (gap < 110 && world.time < world.farmer.tauntUntil) {
+    ctx.font = `700 17px ${FONT}`;
+    const bw = Math.max(ctx.measureText(world.farmer.taunt).width + 28, 90);
+    const bx = Math.max(12, x - 20);
     ctx.fillStyle = '#fff7e6';
-    const tw = ctx.measureText(world.farmer.taunt).width + 28;
-    rr(ctx, x - 20, GROUND - 220, Math.max(tw, 90), 40, 12);
+    rr(ctx, bx, GROUND - 220, bw, 40, 12);
     ctx.fill();
     ctx.strokeStyle = OUT;
     ctx.lineWidth = 2.5;
     ctx.stroke();
     ctx.beginPath();
-    ctx.moveTo(x + 10, GROUND - 182);
-    ctx.lineTo(x + 2, GROUND - 164);
-    ctx.lineTo(x + 26, GROUND - 182);
+    ctx.moveTo(Math.max(bx + 14, x + 10), GROUND - 182);
+    ctx.lineTo(Math.max(bx + 8, x + 2), GROUND - 164);
+    ctx.lineTo(Math.max(bx + 30, x + 26), GROUND - 182);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    text(ctx, world.farmer.taunt, x - 20 + Math.max(tw, 90) / 2, GROUND - 200, 17, '#4a2c05');
+    text(ctx, world.farmer.taunt, bx + bw / 2, GROUND - 200, 17, '#4a2c05');
   }
 }
 
@@ -800,10 +838,11 @@ function drawHUD(ctx, world) {
   ctx.lineWidth = 3;
   ctx.stroke();
   text(ctx, `SCORE ${sc}`, 44, 46, 26, PALETTE.text, 'left');
-  text(ctx, `BEST ${world.best}`, 250, 46, 20, PALETTE.muted, 'left');
+  text(ctx, world.isDaily ? `DAILY · BEST ${world.dailyBest || world.best}` : `BEST ${world.best}`, 235, 46, 18, PALETTE.muted, 'left');
   // Distance progress to the forest.
   const barX = 470;
   const barW = 380;
+  const progW = Math.min(barW, Math.max(14, (barW * metres) / ESCAPE_DISTANCE_M));
   text(ctx, `${STAGES[world.stageIndex].name}  ·  ${metres} m / ${ESCAPE_DISTANCE_M} m`, barX, 34, 17, PALETTE.muted, 'left');
   ctx.fillStyle = '#e8dcc0';
   rr(ctx, barX, 48, barW, 14, 7);
@@ -812,10 +851,10 @@ function drawHUD(ctx, world) {
   ctx.lineWidth = 2;
   ctx.stroke();
   ctx.fillStyle = PALETTE.good;
-  rr(ctx, barX, 48, Math.max(14, (barW * metres) / ESCAPE_DISTANCE_M), 14, 7);
+  rr(ctx, barX, 48, progW, 14, 7);
   ctx.fill();
   ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
-  rr(ctx, barX + 2, 50, Math.max(10, (barW * metres) / ESCAPE_DISTANCE_M - 4), 5, 2);
+  rr(ctx, barX + 2, 50, Math.max(10, progW - 4), 5, 2);
   ctx.fill();
   // Little pine tree marking the forest end of the bar.
   ctx.fillStyle = '#3f9e2e';
@@ -831,7 +870,7 @@ function drawHUD(ctx, world) {
   ctx.fillStyle = '#7a4a26';
   ctx.fillRect(barX + barW + 19, 62, 6, 6);
   // Farmer gap meter.
-  const gapX = 920;
+  const gapX = 916;
   text(ctx, 'FARMER', gapX, 34, 15, PALETTE.muted, 'left');
   ctx.fillStyle = '#e8dcc0';
   rr(ctx, gapX, 48, 150, 14, 7);
@@ -839,7 +878,7 @@ function drawHUD(ctx, world) {
   ctx.strokeStyle = OUT;
   ctx.lineWidth = 2;
   ctx.stroke();
-  const gapFrac = world.farmer.gap / FARMER.startGap;
+  const gapFrac = Math.max(0, Math.min(1, world.farmer.gap / FARMER.startGap));
   ctx.fillStyle = gapFrac < 0.32 ? PALETTE.danger : gapFrac < 0.6 ? '#f2a541' : PALETTE.good;
   rr(ctx, gapX, 48, Math.max(14, 150 * gapFrac), 14, 7);
   ctx.fill();
@@ -854,12 +893,29 @@ function drawHUD(ctx, world) {
   ctx.fillRect(gapX + 158, 42, 16, 9);
   ctx.strokeRect(gapX + 158, 42, 16, 9);
   // Pause + mute buttons.
-  button(ctx, 'pause', 1120, 24, 56, 44, 'II', 22);
-  button(ctx, 'mute', 1188, 24, 56, 44, world.muted ? '✕' : '♪', 22);
-  // Chicken-feed boost indicator. Kept below the stage banner
+  button(ctx, 'pause', 1112, 22, 62, 48, 'II', 22);
+  button(ctx, 'mute', 1184, 22, 62, 48, world.muted ? '✕' : '♪', 22);
+  // Touch-friendly DUCK button tucked in the lower-left ground strip (below GROUND=620).
+  const duckActive = world.turkey.ducking;
+  ctx.fillStyle = duckActive ? '#ff9f1c' : 'rgba(255, 248, 231, 0.88)';
+  rr(ctx, 24, 638, 136, 62, 14);
+  ctx.fill();
+  ctx.strokeStyle = OUT;
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  text(ctx, '↓ DUCK', 92, 669, 22, '#4a2c05');
+  buttons.push({ id: 'duck', x: 24, y: 638, width: 136, height: 62, label: 'DUCK' });
+  // Chicken-feed boost indicator + countdown bar. Kept below the stage banner
   // (y=100–146) so the two never overlap.
   if (world.time < world.feedBoostUntil) {
+    const frac = Math.max(0, Math.min(1, (world.feedBoostUntil - world.time) / FEED_BOOST.seconds));
     textOutlined(ctx, 'FEED BOOST!', 640, 170, 24, '#ff9f1c', 'center', '800', 5);
+    ctx.fillStyle = 'rgba(74, 44, 18, 0.45)';
+    rr(ctx, 560, 188, 160, 10, 5);
+    ctx.fill();
+    ctx.fillStyle = '#ffc800';
+    rr(ctx, 560, 188, Math.max(8, 160 * frac), 10, 5);
+    ctx.fill();
   }
   // Banner.
   if (world.banner.text && world.time < world.banner.until) {
@@ -877,7 +933,7 @@ function drawHUD(ctx, world) {
   if (world.flash > 0) {
     ctx.fillStyle = `rgba(229, 83, 75, ${world.flash * 1.4})`;
     ctx.fillRect(0, 0, W, H);
-    textOutlined(ctx, 'SPOTTED!', W / 2, 200, 44, '#ffffff', 'center', '800', 8);
+    textOutlined(ctx, 'STUMBLED!', W / 2, 200, 44, '#ffffff', 'center', '800', 8);
   }
 }
 
@@ -940,10 +996,10 @@ function drawTitle(ctx, world) {
   ctx.restore();
   // Title panel: bright cream card with a thick outline, soft drop shadow.
   ctx.fillStyle = 'rgba(0, 0, 0, 0.18)';
-  rr(ctx, 406, 138, 560, 330, 18);
+  rr(ctx, 406, 138, 560, 346, 18);
   ctx.fill();
   ctx.fillStyle = PALETTE.panel;
-  rr(ctx, 400, 130, 560, 330, 18);
+  rr(ctx, 400, 130, 560, 346, 18);
   ctx.fill();
   ctx.strokeStyle = PALETTE.panelEdge;
   ctx.lineWidth = 4;
@@ -951,39 +1007,65 @@ function drawTitle(ctx, world) {
   textOutlined(ctx, 'GOBBLE DASH', 680, 192, 62, '#e4572e', 'center', '800', 9);
   text(ctx, 'The Great Turkey Escape', 680, 246, 26, PALETTE.text);
   text(ctx, 'Thanksgiving is coming. The farmer is coming faster.', 680, 284, 18, PALETTE.muted);
-  text(ctx, 'SPACE / CLICK — jump      ↓ — duck & slide', 680, 330, 20, PALETTE.text);
-  text(ctx, 'Grab corn and chicken feed to slow the farmer. Reach the forest at 1200 m!', 680, 362, 18, PALETTE.muted);
-  button(ctx, 'start', 560, 392, 240, 52, 'START RUN', 26);
-  if (world.best > 0) textOutlined(ctx, `Best score: ${world.best}`, 680, 482, 20, '#ffd93b', 'center', '800', 5);
+  text(ctx, 'SPACE / TAP — jump      ↓ / HOLD DUCK — duck & slide', 680, 326, 19, PALETTE.text);
+  text(ctx, 'Grab corn and chicken feed to slow the farmer. Reach the forest at 1200 m!', 680, 356, 18, PALETTE.muted);
+  button(ctx, 'daily', 450, 386, 248, 52, 'DAILY RUN', 24, false);
+  button(ctx, 'start', 716, 386, 194, 52, 'FREE RUN', 21, true);
+  text(ctx, 'SPACE / ENTER starts today\'s Daily Run', 680, 456, 15, PALETTE.muted);
+  const metaParts = [];
+  if (world.best > 0) metaParts.push(`Best: ${world.best}`);
+  if (world.dailyBest > 0) metaParts.push(`Today: ${world.dailyBest}`);
+  if (world.streak > 0) metaParts.push(`Streak: ${world.streak}d`);
+  if (metaParts.length > 0) {
+    textOutlined(ctx, metaParts.join('   ·   '), 680, 504, 20, '#ffd93b', 'center', '800', 5);
+  }
   textOutlined(ctx, 'An original game — drawn and sounded entirely in code.', 680, 640, 15, '#ffffff', 'center', '700', 4);
 }
+
+const OBSTACLE_LABELS = {
+  fence: 'a fence',
+  hay: 'a hay bale',
+  crate: 'a wooden crate',
+  puddle: 'a mud puddle',
+  oven: 'the hot oven',
+  knifeThrown: 'a thrown knife',
+  knifeFalling: 'a falling knife',
+};
 
 function drawEnd(ctx, world, escaped) {
   buttons = [];
   ctx.fillStyle = 'rgba(20, 12, 6, 0.55)';
   ctx.fillRect(0, 0, W, H);
   ctx.fillStyle = 'rgba(0, 0, 0, 0.18)';
-  rr(ctx, 346, 158, 600, 380, 18);
+  rr(ctx, 336, 148, 620, 404, 18);
   ctx.fill();
   ctx.fillStyle = PALETTE.panel;
-  rr(ctx, 340, 150, 600, 380, 18);
+  rr(ctx, 330, 140, 620, 404, 18);
   ctx.fill();
   ctx.strokeStyle = PALETTE.panelEdge;
   ctx.lineWidth = 4;
   ctx.stroke();
   if (escaped) {
-    textOutlined(ctx, 'ESCAPED!', 640, 212, 62, PALETTE.good, 'center', '800', 9);
-    text(ctx, 'You made it to the forest. No stuffing for you!', 640, 270, 22, PALETTE.text);
-    text(ctx, 'The turkey lives to gobble another day.', 640, 308, 20, PALETTE.muted);
+    textOutlined(ctx, 'ESCAPED!', 640, 202, 62, PALETTE.good, 'center', '800', 9);
+    text(ctx, 'You made it to the forest. No stuffing for you!', 640, 260, 22, PALETTE.text);
+    text(ctx, 'The turkey lives to gobble another day.', 640, 294, 19, PALETTE.muted);
   } else {
-    textOutlined(ctx, 'CAUGHT!', 640, 212, 62, PALETTE.danger, 'center', '800', 9);
-    text(ctx, 'The farmer got you — Thanksgiving dinner it is.', 640, 270, 22, PALETTE.text);
-    text(ctx, 'The oven was already warm…', 640, 308, 20, PALETTE.muted);
+    textOutlined(ctx, 'CAUGHT!', 640, 202, 62, PALETTE.danger, 'center', '800', 9);
+    text(ctx, 'The farmer got you — Thanksgiving dinner it is.', 640, 260, 22, PALETTE.text);
+    const cause = world.lastHitKind && OBSTACLE_LABELS[world.lastHitKind]
+      ? `Tripped on ${OBSTACLE_LABELS[world.lastHitKind]} in ${STAGES[world.stageIndex].name}.`
+      : 'The oven was already warm…';
+    text(ctx, cause, 640, 294, 19, PALETTE.muted);
   }
-  text(ctx, `Score  ${world.finalScore}`, 640, 366, 30, PALETTE.text);
-  text(ctx, `Distance  ${world.finalDistanceM} m      Best  ${world.best}`, 640, 404, 20, PALETTE.muted);
-  button(ctx, 'restart', 520, 440, 240, 52, 'RUN AGAIN', 26);
-  text(ctx, 'Press R or click the button to run again', 640, 514, 16, PALETTE.muted);
+  const scoreLabel = world.newBest ? `Score  ${world.finalScore}   ★ NEW BEST!` : `Score  ${world.finalScore}`;
+  text(ctx, scoreLabel, 640, 348, 28, world.newBest ? '#c96f00' : PALETTE.text);
+  const subLine = world.isDaily
+    ? `Daily ${world.dailyDate}  ·  ${world.finalDistanceM} m  ·  Today's Best ${world.dailyBest}  ·  Streak ${world.streak}d`
+    : `Distance  ${world.finalDistanceM} m      Best  ${world.best}`;
+  text(ctx, subLine, 640, 386, 18, PALETTE.muted);
+  button(ctx, 'restart', 402, 434, 226, 52, 'RUN AGAIN', 24);
+  button(ctx, 'share', 652, 434, 226, 52, world.copied ? 'COPIED!' : 'COPY SCORE', 24);
+  text(ctx, 'Press R or click Run Again to play another round', 640, 514, 16, PALETTE.muted);
 }
 
 function drawPause(ctx, world) {
